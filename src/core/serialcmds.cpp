@@ -44,12 +44,24 @@ void handleSerialCommands(SerialCli &serialCli) {
             Serial.printf("[CLI] Result: %s\n", result ? "TRUE" : "FALSE");
         }
     }
-    if (!serialDevice->available()) return;
+    // The BLE API repoints serialDevice at its own serial service for as long as
+    // it runs, which on boards that start it at boot left the USB console deaf.
+    // Keep serving the active CLI device first, but still accept a command typed
+    // over USB and answer it on USB.
+    SerialDevice *source = nullptr;
+    if (serialDevice->available()) source = serialDevice;
+    else if (serialDevice != &USBserial && USBserial.available()) source = &USBserial;
+    if (!source) return;
 
-    String cmd_str = serialDevice->readStringUntil('\n');
+    String cmd_str = source->readStringUntil('\n');
     Serial.println("COMMAND: " + cmd_str);
+    SerialDevice *const active = serialDevice;
+    const bool usbWhileRemote = (source != active);
+    if (usbWhileRemote) serialDevice = source; // command output follows the asker
     serialCli.parse(cmd_str);
     serialDevice->print("# "); // prompt
+    // Hand the CLI back only if nothing else re-pointed it meanwhile.
+    if (usbWhileRemote && serialDevice == source) serialDevice = active;
 
     // forced menu redrawn if the command is not "nav" or "option"
     // it allows navigation commands to be executed without returning to the menu, while other commands will
