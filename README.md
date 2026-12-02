@@ -97,18 +97,20 @@ pio run -e heltec-v4-oled -t upload
 
 ### Verify without looking at the screen
 ```bash
-# Serial CLI (115200, open with DTR asserted, '#' prompt):
-rf rx -frequency 433.92     # -> "cc1101 Connection OK"  (confirms Cap/CC1101)
-stopscan
+# Serial CLI over USB (115200, open with DTR asserted, '#' prompt):
+help                        # lists the commands this build has
+subghz rx 433920000         # frequency in Hz; alias: rf rx. Listens for 10 s and
+                            # logs "cc1101 Connection OK" (confirms Cap/CC1101)
 ```
+The CLI answers on USB even while the Bluetooth API is running (see gotchas).
 Flash/RAM as of this writing: **Flash 24.6%** (~4.12 MB), **RAM 39.2%**.
 
 ---
 
 ## Using it
 
-- **On-device (single PRG button):** tap = next, hold ≈0.65 s = select/enter, double-tap = back. Main menu is a 4×2 icon grid; enter for lists.
-- **Serial CLI** (USB): `help`, `rf rx -frequency <MHz>`, `rf scan <startHz> <stopHz>`, `stopscan`.
+- **On-device (rotary encoder):** turn = previous/next, short press = select/enter, hold ≈0.4 s = back. Encoder A = GPIO43, B = GPIO3, switch = GPIO0 (the PRG/BOOT pin); both commons to GND. Main menu is a 4×2 icon grid; enter for lists.
+- **Serial CLI** (USB): `help`, `subghz rx <Hz>` (alias `rf rx`), `subghz scan <startMHz> <stopMHz>`, `ir rx`, `gpio`, `power reboot`. Works at the same time as the Bluetooth API: a command typed over USB is answered on USB.
 - **NFC/RFID (the Cap's ST25R3916, 13.56 MHz):** first time only, select the reader: **RFID → Config → RFID Module → "CC1101 M5 Cap"** (sets ST25R3916-SPI + pins and persists it). Then **RFID → Read tag** and hold a tag flat on the Cap's NFC antenna. Reads NFC Type-A (NTAG, MIFARE, contactless cards, phones); secured ISO-14443-4 cards show their UID with a "data blocks incomplete" note.
 - **Phone over Bluetooth:** mainline ships the BLE companion API; this board **auto-starts it on boot** (advertises as **"Bruce"**, no manual toggle needed). Connect with **Bruce Remote for iOS** (sideloaded from BruceDevices/App-IOS) or any Nordic-UART BLE client (nRF Connect). BLE (not WiFi) means it survives WiFi attacks. The app's **Remote Control** screen mirror and d-pad both work (full menu + selection cursor stream; d-pad navigates).
 
@@ -120,6 +122,8 @@ Flash/RAM as of this writing: **Flash 24.6%** (~4.12 MB), **RAM 39.2%**.
 - **`-DROTATION=0`** for this board. mainline's DisplayDrivers backend applies rotation 180° off from BruceButBetter's — BBB used `ROTATION=2`; here that's upside-down, so we use `0`.
 - **CC1101 CS = GPIO39, NFC (ST25R3916) CS = GPIO6** — the Cap silkscreen swaps the `CC CS`/`NFC CS` labels, so the pad printed `NFC CS` is really CC1101 and `CC CS` is really NFC. Both share the SPI bus; `NFC IRQ` is the extra wire on **GPIO44** (input-natured U0RXD, safe across mesh firmwares; **not** GPIO34 = GPS power).
 - **USB-CDC serial is non-blocking** (`Serial.setTxTimeoutMs(0)` in `main.cpp`). Without it, a host that opens the port but stops reading backs up the TX FIFO and stalls the main loop — which also drives BLE, so the Remote mirror freezes until the port drains.
+- **The Bluetooth API takes over the CLI device.** `BLE_API::setup()` points `serialDevice` at its own serial service for as long as it runs, and this board starts it at boot. Stock behaviour would leave the USB console deaf. `handleSerialCommands()` (`src/core/serialcmds.cpp`) therefore also reads a pending line from USB and answers it on USB before handing the CLI back.
+- **Under mesh-loader (Meshcore + Meshtastic + Bruce on one board)** Bruce must never mark itself as a valid OTA image, or the boot menu stops appearing. mesh-loader adds that one override file at build time (`patches/bruce/mesh_loader_ota.cpp` in <https://github.com/kdrendel99/mesh-loader>, variant `heltec_v4_bruce`); nothing in this repository changes for it. An ESP32-S3 put in download mode with the PRG button stays there after a USB reset: leave it with `esptool --after watchdog-reset`, or press RST.
 - **`lib_ignore = FastLED`** — on ESP32-S3 LTO builds FastLED triggers a `windowed longcall crosses 1GB boundary` link error; the Heltec has no RGB LED so it's unused anyway.
 - **`lib_ignore = TFT_eSPI`** — LovyanGFX replaces it for the OLED.
 - **`NO_LR_BUTTONS`**: the main icon grid navigates on UP/DOWN, so the single-button "advance" emits `DownPress`. The compact grid also accepts `Next`/`Prev` (mapped to DOWN/UP) so the Bruce Remote app — which drives everything with Next/Prev — can navigate and trigger the repaint that bootstraps the screen mirror.
